@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>漫画HTMLメーカー</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--bg:#f4f4f2;--fg:#1c1c1c;--muted:#6b6b6b;--card:#fff;--line:#d9d9d4;--accent:#c2410c;--accent-fg:#fff;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#141414;--fg:#ececec;--muted:#9a9a9a;--card:#1f1f1f;--line:#333;--accent:#fb923c;--accent-fg:#1a1a1a;color-scheme:dark}}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:"Hiragino Sans","Noto Sans JP",system-ui,sans-serif;line-height:1.6}
+main{max-width:640px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:0 0 4px}
+p.s{color:var(--muted);font-size:13px;margin:0 0 14px}
+input[type=text],input[type=password]{width:100%;box-sizing:border-box;font:inherit;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg);margin:4px 0 6px}
+button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:8px;padding:8px 12px;cursor:pointer}
+button.primary{background:var(--accent);color:var(--accent-fg);border-color:transparent}
+button:disabled{opacity:.5}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.row{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px;margin-bottom:8px}
+.row img{width:48px;height:64px;object-fit:cover;border-radius:4px}
+.row .n{flex:1;font-size:14px}
+.row button{padding:6px 10px}
+#msg{font-size:13px;color:var(--muted);min-height:1.4em}
+</style>
+</head>
+<body>
+<main>
+  <h1>漫画HTMLメーカー</h1>
+  <p class="s">画像を選んで並べ替え、「HTMLをダウンロード」を押すと、右から左へ横スワイプで読める1枚のHTMLファイルができます。画像はファイルの中に埋め込まれます。</p>
+
+  <label for="title">タイトル</label>
+  <input type="text" id="title" value="漫画" maxlength="80">
+
+  <label for="pw">パスワード（空欄なら誰でも読めます）</label>
+  <input type="password" id="pw" autocomplete="new-password" placeholder="長めのパスワードがおすすめ">
+  <p class="s">設定すると、画像をパスワードで暗号化して埋め込みます。パスワードを知らない人は、ファイルを手に入れても読めません。パスワードは別の連絡手段で相手に伝えてください。忘れると私たちにも復元できません。</p>
+
+  <div class="bar">
+    <button id="add">画像を追加</button>
+    <input type="file" id="file" accept="image/*" multiple hidden>
+  </div>
+  <p class="s">上のページから順に読みます。複数選ぶと、ファイル名の順に追加されます。容量を抑えるため、長辺1600pxのJPEGに縮小して埋め込みます。</p>
+
+  <div id="list"></div>
+
+  <div class="bar">
+    <button class="primary" id="dl" disabled>HTMLをダウンロード</button>
+    <button id="pv" disabled>プレビュー</button>
+  </div>
+  <div id="msg"></div>
+</main>
+
+<script>
+(function(){
+  var $ = function(id){return document.getElementById(id)};
+  var pages = [];
+
+  function msg(t){ $("msg").textContent = t || ""; }
+  function esc(s){ return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/"/g,"&quot;"); }
+
+  function shrink(file){
+    return new Promise(function(res, rej){
+      var u = URL.createObjectURL(file), im = new Image();
+      im.onload = function(){
+        var M = 1600, w = im.naturalWidth, h = im.naturalHeight, k = Math.min(1, M/Math.max(w,h));
+        var c = document.createElement("canvas"); c.width = Math.round(w*k); c.height = Math.round(h*k);
+        var g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0,0,c.width,c.height); g.drawImage(im,0,0,c.width,c.height);
+        URL.revokeObjectURL(u); res(c.toDataURL("image/jpeg",0.85));
+      };
+      im.onerror = function(){ URL.revokeObjectURL(u); rej(new Error("load")); };
+      im.src = u;
+    });
+  }
+
+  function render(){
+    var l = $("list"); l.textContent = "";
+    pages.forEach(function(p,i){
+      var row = document.createElement("div"); row.className = "row";
+      var im = document.createElement("img"); im.src = p.url; im.alt = "";
+      var n = document.createElement("div"); n.className = "n"; n.textContent = (i+1) + "ページ目　" + p.name;
+      function btn(t, fn, d){ var b = document.createElement("button"); b.textContent = t; b.disabled = !!d; b.onclick = fn; return b; }
+      row.appendChild(im); row.appendChild(n);
+      row.appendChild(btn("↑", function(){ sw(i,i-1); }, i===0));
+      row.appendChild(btn("↓", function(){ sw(i,i+1); }, i===pages.length-1));
+      row.appendChild(btn("削除", function(){ pages.splice(i,1); render(); }));
+      l.appendChild(row);
+    });
+    $("dl").disabled = $("pv").disabled = pages.length === 0;
+  }
+  function sw(a,b){ var t = pages[a]; pages[a] = pages[b]; pages[b] = t; render(); }
+
+  $("add").onclick = function(){ $("file").click(); };
+  $("file").onchange = async function(){
+    var fs = Array.prototype.slice.call(this.files).sort(function(a,b){ return a.name.localeCompare(b.name,"ja",{numeric:true}); });
+    this.value = "";
+    for (var i=0;i<fs.length;i++){
+      msg("読み込み中… " + (i+1) + " / " + fs.length);
+      try { pages.push({name:fs[i].name, url: await shrink(fs[i])}); render(); }
+      catch(e){ msg("「" + fs[i].name + "」を読み込めませんでした。"); }
+    }
+    msg(fs.length ? "追加しました。" : "");
+  };
+
+  // ---- encryption (PBKDF2 -> AES-GCM) ----
+  function b64(bytes){
+    var s = "", c = 0x8000;
+    for (var i=0;i<bytes.length;i+=c) s += String.fromCharCode.apply(null, bytes.subarray(i,i+c));
+    return btoa(s);
+  }
+  async function encrypt(text, pw){
+    var salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+    var k0 = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw), "PBKDF2", false, ["deriveKey"]);
+    var k = await crypto.subtle.deriveKey({name:"PBKDF2",salt:salt,iterations:250000,hash:"SHA-256"}, k0, {name:"AES-GCM",length:256}, false, ["encrypt"]);
+    var ct = new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv:iv}, k, new TextEncoder().encode(text)));
+    return {d:b64(ct), s:b64(salt), v:b64(iv)};
+  }
+
+  // ---- generated reader ----
+  var CSS =
+    ':root{--bg:#f2f2f0;--fg:#1c1c1c;--m:#666;--l:#d9d9d4;--c:#fff;--a:#c2410c;color-scheme:light}' +
+    '@media(prefers-color-scheme:dark){:root{--bg:#111;--fg:#ececec;--m:#999;--l:#333;--c:#1f1f1f;--a:#fb923c;color-scheme:dark}}' +
+    'html,body{height:100%;margin:0}body{background:var(--bg);color:var(--fg);font-family:system-ui,"Hiragino Sans","Noto Sans JP",sans-serif;display:flex;flex-direction:column}' +
+    'h1{font-size:15px;margin:0;padding:10px 14px;border-bottom:1px solid var(--l);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    '#r{flex:1;min-height:0;display:flex;direction:rtl;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch}' +
+    '.p{flex:0 0 100%;height:100%;scroll-snap-align:center;scroll-snap-stop:always;display:flex;align-items:center;justify-content:center}' +
+    '.p img{max-width:100%;max-height:100%;object-fit:contain}' +
+    '#f{text-align:center;font-size:13px;color:var(--m);padding:8px calc(8px + env(safe-area-inset-bottom,0px))}' +
+    '#g{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px}' +
+    '#g input{font:inherit;padding:10px;border:1px solid var(--l);border-radius:8px;background:var(--c);color:var(--fg);width:min(280px,100%);box-sizing:border-box}' +
+    '#g button{font:inherit;padding:10px 18px;border:0;border-radius:8px;background:var(--a);color:var(--bg);cursor:pointer}' +
+    '#e{color:var(--m);font-size:13px;min-height:1.3em}form{flex:1;display:flex}form #g{flex:1}[hidden]{display:none!important}';
+
+  var READER_JS =
+    'var r=document.getElementById("r"),f=document.getElementById("f"),n=0;' +
+    'function u(){if(!n){f.textContent="";return}var i=Math.min(n-1,Math.round(Math.abs(r.scrollLeft)/Math.max(1,r.clientWidth)));f.textContent=(i+1)+" / "+n+"　← 左へスワイプで次のページ"}' +
+    'function show(a){a.forEach(function(s,i){var d=document.createElement("div");d.className="p";var m=document.createElement("img");m.src=s;m.alt=(i+1)+"ページ";d.appendChild(m);r.appendChild(d)});n=a.length;u()}' +
+    'r.addEventListener("scroll",u,{passive:true});' +
+    'document.addEventListener("keydown",function(e){if(e.key==="ArrowLeft")r.scrollBy({left:-r.clientWidth,behavior:"smooth"});if(e.key==="ArrowRight")r.scrollBy({left:r.clientWidth,behavior:"smooth"})});';
+
+  var GATE_JS =
+    'function q(s){var b=atob(s),a=new Uint8Array(b.length);for(var i=0;i<b.length;i++)a[i]=b.charCodeAt(i);return a}' +
+    'var g=document.getElementById("g"),e=document.getElementById("e");' +
+    'async function open(pw){var k0=await crypto.subtle.importKey("raw",new TextEncoder().encode(pw),"PBKDF2",false,["deriveKey"]);' +
+    'var k=await crypto.subtle.deriveKey({name:"PBKDF2",salt:q(S),iterations:250000,hash:"SHA-256"},k0,{name:"AES-GCM",length:256},false,["decrypt"]);' +
+    'var p=await crypto.subtle.decrypt({name:"AES-GCM",iv:q(V)},k,q(D));return JSON.parse(new TextDecoder().decode(p))}' +
+    'document.getElementById("x").addEventListener("submit",async function(ev){ev.preventDefault();e.textContent="確認中…";' +
+    'try{var a=await open(document.getElementById("w").value);document.getElementById("x").remove();r.hidden=false;show(a)}' +
+    'catch(_){e.textContent=window.crypto&&crypto.subtle?"パスワードが違います。":"このブラウザでは開けません（https のページで開いてください）。"}});';
+
+  async function build(){
+    var t = esc($("title").value.trim() || "漫画");
+    var pw = $("pw").value;
+    var CLOSE = "</" + "script>";
+    var head = '<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>' + t + '</title>' +
+      '<meta name="robots" content="noindex,nofollow">' +
+      '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>' + CSS + '</style></head><body><h1>' + t + '</h1>';
+    if (!pw){
+      var imgs = pages.map(function(p,i){ return '<div class="p"><img src="' + p.url + '" alt="' + (i+1) + 'ページ"></div>'; }).join("");
+      return head + '<div id="r" tabindex="0">' + imgs + '</div><div id="f"></div><script>' +
+        'var r=document.getElementById("r"),f=document.getElementById("f"),n=r.children.length;' +
+        'function u(){var i=Math.min(n-1,Math.round(Math.abs(r.scrollLeft)/Math.max(1,r.clientWidth)));f.textContent=(i+1)+" / "+n+"　← 左へスワイプで次のページ"}' +
+        'r.addEventListener("scroll",u,{passive:true});u();' +
+        'document.addEventListener("keydown",function(e){if(e.key==="ArrowLeft")r.scrollBy({left:-r.clientWidth,behavior:"smooth"});if(e.key==="ArrowRight")r.scrollBy({left:r.clientWidth,behavior:"smooth"})});' +
+        CLOSE + '</body></html>';
+    }
+    if (!(window.crypto && crypto.subtle)) throw new Error("nocrypto");
+    var enc = await encrypt(JSON.stringify(pages.map(function(p){ return p.url; })), pw);
+    return head +
+      '<form id="x"><div id="g"><div>この漫画はパスワードで保護されています</div>' +
+      '<input id="w" type="password" autocomplete="current-password" placeholder="パスワード" required>' +
+      '<button type="submit">読む</button><div id="e"></div></div></form>' +
+      '<div id="r" tabindex="0" hidden></div><div id="f"></div><script>' +
+      'var D="' + enc.d + '",S="' + enc.s + '",V="' + enc.v + '";' +
+      READER_JS + GATE_JS + CLOSE + '</body></html>';
+  }
+  // The form wraps #g only; make the submit listener target it and keep layout flex.
+  async function make(){
+    $("dl").disabled = $("pv").disabled = true;
+    msg($("pw").value ? "暗号化中…" : "作成中…");
+    try { var h = await build(); msg(""); return new Blob([h], {type:"text/html"}); }
+    catch(e){ msg(e && e.message === "nocrypto" ? "このブラウザでは暗号化を使えません。https のページかPCのブラウザで開き直してください。" : "作成に失敗しました。"); return null; }
+    finally { render(); }
+  }
+
+  $("dl").onclick = async function(){
+    var blob = await make(); if (!blob) return;
+    var a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "index.html";
+    document.body.appendChild(a); a.click(); a.remove();
+    msg("index.html をダウンロードしました（約 " + (blob.size/1048576).toFixed(1) + " MB）" + ($("pw").value ? "。パスワード保護つきです。" : "。パスワードはありません。"));
+  };
+  $("pv").onclick = async function(){
+    var blob = await make(); if (!blob) return;
+    window.open(URL.createObjectURL(blob), "_blank");
+  };
+  render();
+})();
+</script>
+</body>
+</html>
